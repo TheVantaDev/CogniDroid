@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CogniDroid</title>
+  <link rel="icon" type="image/x-icon" href="static/favicon.ico">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600;700&family=Fira+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="static/style.css">
+  <script>window.COGNIDROID_STATIC = true;</script>
+  <script defer src="static/demo_data.js"></script>
+  <script defer src="static/app.js"></script>
+  <script defer src="static/demo_engine.js"></script>
+  <script src="static/jspdf.umd.min.js"></script>
+  <script src="static/pdf_report.js"></script>
+</head>
+<body>
+  <div class="bg-glow bg-glow-a"></div>
+  <div class="bg-glow bg-glow-b"></div>
+  <div class="bg-grid"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href="index.html" class="brand">
+        <span class="brand-tag">C</span>
+        <span>CogniDroid</span>
+      </a>
+      <nav class="topnav">
+        <a href="index.html">Dashboard</a>
+        <a href="jobs.html">Queue</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="home-v2">
+      <article class="demo-banner">
+        <strong>Preview Mode:</strong>
+        <span id="demo-notice-text">Deployed Preview Mode: Web UI, File Selection &amp; Static Report Engine active. Live VirusTotal API, LLM AI generation (--ai), and Android Emulator / Frida sandbox require external API keys &amp; host infrastructure.</span>
+      </article>
+
+      <section class="home-workbench">
+        <article class="glass launch-card-v2">
+          <header class="launch-head">
+            <div>
+              <h2>Launch New Analysis</h2>
+              <p class="meta">Select file, pick mode, queue task.</p>
+            </div>
+            <div class="launch-actions">
+              <a href="jobs.html" class="btn-secondary">Open Queue Monitor</a>
+            </div>
+          </header>
+
+          <form id="analysis-form">
+            <label class="upload-zone upload-zone-v2" id="upload-zone">
+              <input id="sample" type="file" name="sample" required>
+              <span class="upload-title">Drop sample or click to browse</span>
+              <span class="upload-sub" id="max-upload-label">Max file size: 100 MB</span>
+              <span class="file-picked" id="picked-file">No file selected</span>
+            </label>
+
+            <div class="section-head">
+              <h2>Analysis Profile</h2>
+            </div>
+
+            <div class="preset-grid" id="preset-grid"></div>
+
+            <label class="toggle">
+              <input type="checkbox" name="enable_ai" value="1" checked>
+              <span>Also run AI report generation (<code>--ai</code>)</span>
+            </label>
+
+            <button type="submit" class="btn-primary">Queue Analysis</button>
+          </form>
+        </article>
+      </section>
+
+      <article class="glass recent-jobs-v2">
+        <div class="recent-head">
+          <h2>Recent Jobs</h2>
+          <a href="jobs.html" class="btn-secondary">See All</a>
+        </div>
+        <div class="recent-grid" id="recent-grid"></div>
+      </article>
+    </section>
+  </main>
+
+  <div id="loading-overlay" class="overlay" hidden>
+    <div class="overlay-card">
+      <div class="spinner"></div>
+      <p>Analysis in progress...</p>
+    </div>
+  </div>
+
+  <script>
+    document.addEventListener("DOMContentLoaded", function () {
+      if (window.CogniDroidDemo) {
+        window.CogniDroidDemo.initStaticIndex();
+      }
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,778 @@
+{% extends "base.html" %}
+
+{% block content %}
+<section class="stack report-page">
+  <article class="glass report-hero">
+    <div class="report-hero-main">
+      <p class="report-tag">Analysis Workspace</p>
+      <h1>{{ job.sample_name }}</h1>
+      <p class="meta">
+        Mode: {{ job.preset_label }} | Created: {{ job.created_at_text }}
+        {% if job.started_at_text != '-' %}| Started: {{ job.started_at_text }}{% endif %}
+        {% if job.finished_at_text != '-' %}| Finished: {{ job.finished_at_text }}{% endif %}
+        {% if job.duration is not none %}| Duration: {{ job.duration }}s{% endif %}
+      </p>
+      <div class="report-chips">
+        <span class="status {% if job.status == 'completed' %}ok{% elif job.status == 'failed' %}bad{% elif job.status == 'running' %}run{% else %}queue{% endif %}">{{ job.status }}</span>
+        <span>Report: {{ job.report_file_label if job.report_file_label else 'N/A' }}</span>
+        {% if job.ai_file_label %}<span>AI Report: {{ job.ai_file_label }}</span>{% endif %}
+        {% if job.status == 'queued' and job.queue_position %}<span>Queue Position: #{{ job.queue_position }}</span>{% endif %}
+      </div>
+    </div>
+    <div class="report-hero-actions">
+      <a href="{{ url_for('index') }}" class="btn-secondary">New Analysis</a>
+      <a href="{{ url_for('jobs_dashboard') }}" class="btn-secondary">Queue Monitor</a>
+      {% if job.status == 'completed' %}
+      <button class="btn-download-report" onclick="downloadJobReport('{{ job.id }}', this)" title="Download PDF report">⬇ PDF</button>
+      {% endif %}
+    </div>
+  </article>
+
+  {% if job.status in ['queued', 'running'] %}
+  <article class="glass report-stage report-stage-live">
+    <div class="progress-note">
+      <div class="spinner"></div>
+      {% if job.status == 'queued' %}
+      <span>Your analysis is queued. Waiting jobs: {{ job.queued_total }}</span>
+      {% else %}
+      <span>Analysis is running. This page refreshes automatically.</span>
+      {% endif %}
+    </div>
+  </article>
+  {% endif %}
+
+  {% if job.status == 'failed' %}
+  <article class="glass">
+    <h2>Execution Error</h2>
+    <pre class="console">{{ job.error_message if job.error_message else 'Analyzer returned an error.' }}</pre>
+  </article>
+  {% endif %}
+
+  {% if job.report_load_error and job.status in ['completed', 'failed'] %}
+  <article class="glass">
+    <h2>Report Read Error</h2>
+    <pre class="console">{{ job.report_load_error }}</pre>
+  </article>
+  {% endif %}
+
+  {% if job.status == 'completed' and job.report_loaded %}
+  {% set ai_text = job.ai_ui.ai_output if job.ai_ui.ai_output else job.report_ui.ai_output %}
+  {% set ai_iocs = job.ai_ui.ai_iocs if job.ai_ui.ai_iocs else job.report_ui.ai_iocs %}
+
+  {% if ai_text %}
+  <article class="glass report-section">
+    <h2>AI Analysis Narrative</h2>
+    <pre class="console ai-output">{{ ai_text }}</pre>
+  </article>
+
+  <!-- ═══════════════════════════════════════════════════════════
+       ATTACK JOURNEY GRAPH  — powered by Cytoscape.js
+       Parses the AI text to reconstruct the fraud kill-chain
+  ═══════════════════════════════════════════════════════════ -->
+  <article class="glass report-section" id="attack-journey-section" style="display:none;">
+    <h2>⚔ Fraud Attack Journey Graph</h2>
+    <p class="meta" style="margin-bottom:1rem;">
+      Reconstructed from AI evidence — nodes represent attack stages, edges show the progression.
+      Hover a node to see details. Drag to explore.
+    </p>
+    <div id="attack-graph-container" style="width:100%;height:480px;border-radius:12px;overflow:hidden;background:rgba(0,0,0,0.35);border:1px solid rgba(255,255,255,0.08);"></div>
+    <div id="attack-graph-legend" style="display:flex;flex-wrap:wrap;gap:0.6rem;margin-top:1rem;font-size:0.78rem;">
+      <span style="display:flex;align-items:center;gap:4px;"><span style="width:12px;height:12px;border-radius:50%;background:#ff4d4d;display:inline-block;"></span>Initial Access</span>
+      <span style="display:flex;align-items:center;gap:4px;"><span style="width:12px;height:12px;border-radius:50%;background:#ff9a3c;display:inline-block;"></span>Execution</span>
+      <span style="display:flex;align-items:center;gap:4px;"><span style="width:12px;height:12px;border-radius:50%;background:#a64dff;display:inline-block;"></span>Persistence</span>
+      <span style="display:flex;align-items:center;gap:4px;"><span style="width:12px;height:12px;border-radius:50%;background:#4d94ff;display:inline-block;"></span>Collection</span>
+      <span style="display:flex;align-items:center;gap:4px;"><span style="width:12px;height:12px;border-radius:50%;background:#ff4da6;display:inline-block;"></span>Exfiltration</span>
+      <span style="display:flex;align-items:center;gap:4px;"><span style="width:12px;height:12px;border-radius:50%;background:#ff2222;display:inline-block;"></span>Impact</span>
+      <span style="display:flex;align-items:center;gap:4px;"><span style="width:12px;height:12px;border-radius:50%;background:#4dff91;display:inline-block;"></span>MITRE Technique</span>
+    </div>
+    <!-- Node tooltip -->
+    <div id="cy-tooltip" style="display:none;position:fixed;background:rgba(10,10,20,0.95);border:1px solid rgba(255,255,255,0.15);border-radius:8px;padding:10px 14px;font-size:0.82rem;max-width:280px;pointer-events:none;z-index:9999;color:#fff;box-shadow:0 4px 24px rgba(0,0,0,0.5);"></div>
+  </article>
+
+  {% endif %}
+
+  {% if ai_iocs %}
+  <article class="glass report-section">
+    <h2>AI Extracted IOCs</h2>
+    <div class="signal-grid">
+      {% for ioc in ai_iocs %}
+      {% if ioc.count and ioc.count > 0 %}
+      <section class="signal-card">
+        <header>
+          <h3>{{ ioc.kind }}</h3>
+          <span>{{ ioc.count }}</span>
+        </header>
+        <ul>
+          {% for value in ioc["values"] %}
+          <li>{{ value }}</li>
+          {% endfor %}
+        </ul>
+      </section>
+      {% endif %}
+      {% endfor %}
+    </div>
+  </article>
+  {% endif %}
+
+  {% if job.dyn_loaded %}
+  <article class="glass report-section">
+    <h2>Dynamic Analysis (Behavioral)</h2>
+    <div class="signal-grid">
+      {% if job.dyn_ui.extracted_urls %}
+      <section class="signal-card">
+        <header>
+          <h3>Extracted URLs (Memory + Hooks)</h3>
+          <span>{{ job.dyn_ui.extracted_urls|length }}</span>
+        </header>
+        <ul>
+          {% for url in job.dyn_ui.extracted_urls %}
+          <li>{{ url }}</li>
+          {% endfor %}
+        </ul>
+      </section>
+      {% endif %}
+
+      {% if job.dyn_ui.frida_hooks %}
+      <section class="signal-card">
+        <header>
+          <h3>🔴 Frida Live Hooks</h3>
+          <span>{{ job.dyn_ui.frida_hooks|length }}</span>
+        </header>
+        <ul>
+          {% for hook in job.dyn_ui.frida_hooks %}
+          <li style="font-family:monospace;font-size:0.85em;">{{ hook }}</li>
+          {% endfor %}
+        </ul>
+      </section>
+      {% endif %}
+
+      {% if job.dyn_ui.logcat_outputs.file %}
+      <section class="signal-card">
+        <header>
+          <h3>File Activity (Logcat)</h3>
+          <span>{{ job.dyn_ui.logcat_outputs.file|length }}</span>
+        </header>
+        <ul>
+          {% for f in job.dyn_ui.logcat_outputs.file %}
+          <li>{{ f }}</li>
+          {% endfor %}
+        </ul>
+      </section>
+      {% endif %}
+
+      {% if job.dyn_ui.logcat_outputs.intent %}
+      <section class="signal-card">
+        <header>
+          <h3>Intents (Logcat)</h3>
+          <span>{{ job.dyn_ui.logcat_outputs.intent|length }}</span>
+        </header>
+        <ul>
+          {% for i in job.dyn_ui.logcat_outputs.intent %}
+          <li>{{ i }}</li>
+          {% endfor %}
+        </ul>
+      </section>
+      {% endif %}
+
+      {% if not job.dyn_ui.extracted_urls and not job.dyn_ui.frida_hooks and not job.dyn_ui.logcat_outputs.file %}
+      <section class="signal-card">
+        <header><h3>Dynamic Analysis Ran</h3><span>0</span></header>
+        <p style="padding:1rem;opacity:0.7;">No suspicious runtime behaviour detected during the 45-second monitoring window. The app may require user interaction to trigger malicious code paths.</p>
+      </section>
+      {% endif %}
+    </div>
+  </article>
+  {% endif %}
+
+
+  {% if job.report_ui.heuristic_score is defined and job.report_ui.heuristic_score is not none %}
+  {# -- Extract numeric score & label bulletproof -- #}
+  {% set _hs = job.report_ui.heuristic_score %}
+  {% if _hs is mapping %}
+    {% set rscore = (_hs.heuristic_score if _hs.heuristic_score is defined else (_hs.score if _hs.score is defined else 0)) | int %}
+    {% set _raw_risk = _hs.risk_label if _hs.risk_label is defined else (_hs.risk if _hs.risk is defined else '') %}
+  {% else %}
+    {% set rscore = _hs | int %}
+    {% set _raw_risk = '' %}
+  {% endif %}
+
+  {# -- Extract clean 1-word risk label -- #}
+  {% if 'CRITICAL' in _raw_risk|upper %}
+    {% set risklvl = 'CRITICAL' %}
+  {% elif 'HIGH' in _raw_risk|upper %}
+    {% set risklvl = 'HIGH' %}
+  {% elif 'MEDIUM' in _raw_risk|upper %}
+    {% set risklvl = 'MEDIUM' %}
+  {% elif 'LOW' in _raw_risk|upper %}
+    {% set risklvl = 'LOW' %}
+  {% else %}
+    {# Fallback: derive from score number #}
+    {% if rscore >= 75 %}{% set risklvl = 'HIGH' %}
+    {% elif rscore >= 40 %}{% set risklvl = 'MEDIUM' %}
+    {% else %}{% set risklvl = 'LOW' %}{% endif %}
+  {% endif %}
+  {# -- Color by risk -- #}
+  {% if risklvl in ['CRITICAL', 'HIGH'] %}
+    {% set score_color = '#ff4d4d' %}{% set score_glow = 'rgba(255,77,77,0.35)' %}
+  {% elif risklvl == 'MEDIUM' %}
+    {% set score_color = '#ffa64d' %}{% set score_glow = 'rgba(255,166,77,0.35)' %}
+  {% else %}
+    {% set score_color = '#4dff91' %}{% set score_glow = 'rgba(77,255,145,0.30)' %}
+  {% endif %}
+  {% set circumference = 339 %}
+  {% set dash = (rscore / 100 * circumference) | round(1) %}
+
+  <article class="glass report-section">
+    <h2>Threat Score</h2>
+    <div style="display:flex;align-items:flex-start;gap:2rem;flex-wrap:wrap;">
+
+      <!-- LEFT: Heuristic bar score -->
+      <div style="flex:0 0 auto;display:flex;flex-direction:column;gap:0.5rem;min-width:180px;">
+        <div style="font-size:0.72rem;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:rgba(255,255,255,0.45);margin-bottom:2px;">Heuristic Score</div>
+        <div style="display:flex;align-items:center;gap:0.75rem;">
+          <span style="font-size:2.2rem;font-weight:800;color:{{ score_color }};line-height:1;">{{ rscore }}</span>
+          <span style="font-size:0.75rem;color:rgba(255,255,255,0.4);font-weight:600;">/100</span>
+        </div>
+        <!-- Bar -->
+        <div style="background:rgba(255,255,255,0.07);height:8px;border-radius:6px;overflow:hidden;width:180px;">
+          <div style="background:{{ score_color }};height:100%;width:{{ rscore }}%;border-radius:6px;transition:width 1s ease;box-shadow:0 0 8px {{ score_glow }};"></div>
+        </div>
+        <!-- Risk badge -->
+        <span style="display:inline-block;padding:4px 14px;border-radius:20px;font-size:0.78rem;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;background:{{ score_glow }};color:{{ score_color }};border:1px solid {{ score_color }};width:fit-content;">
+          {{ risklvl }}
+        </span>
+        {% if _hs is mapping and _hs.vt_contribution is defined and _hs.vt_contribution != 'NONE' %}
+        <span style="font-size:0.72rem;font-weight:600;color:rgba(255,255,255,0.55);">
+          VT: {{ _hs.vt_detection_ratio }}
+          {% if _hs.vt_threat_type %} &bull; {{ _hs.vt_threat_type | upper }}{% endif %}
+          {% if _hs.vt_threat_family %} : {{ _hs.vt_threat_family }}{% endif %}
+        </span>
+        {% endif %}
+      </div>
+
+      <!-- CENTER: DREBIN-215 ML Ring -->
+      {% if _hs is mapping and _hs.drebin_score is defined and _hs.drebin_score is not none %}
+      {% set dreb_pct = ((_hs.drebin_probability | float) * 100) | round(1) if _hs.drebin_probability else (_hs.drebin_score | int) %}
+      {% set dreb_color = '#ff4d4d' if dreb_pct >= 60 else ('#ffa64d' if dreb_pct >= 30 else '#4dff91') %}
+      {% set dreb_glow  = 'rgba(255,77,77,0.35)' if dreb_pct >= 60 else ('rgba(255,166,77,0.35)' if dreb_pct >= 30 else 'rgba(77,255,145,0.30)') %}
+      {% set dreb_dash  = (dreb_pct / 100 * 339) | round(1) %}
+      <div style="flex:0 0 auto;display:flex;flex-direction:column;align-items:center;gap:0.5rem;">
+        <div style="font-size:0.72rem;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:rgba(255,255,255,0.45);">🤖 DREBIN-215 ML</div>
+        <div style="position:relative;width:130px;height:130px;filter:drop-shadow(0 0 14px {{ dreb_glow }});">
+          <svg width="130" height="130" viewBox="0 0 130 130" style="transform:rotate(-90deg);">
+            <circle cx="65" cy="65" r="54" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="10"/>
+            <circle cx="65" cy="65" r="54" fill="none"
+              stroke="{{ dreb_color }}"
+              stroke-width="10"
+              stroke-linecap="round"
+              stroke-dasharray="{{ dreb_dash }} 339"
+              stroke-dashoffset="0"
+              style="transition:stroke-dasharray 1s ease;"/>
+          </svg>
+          <div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;">
+            <span style="font-size:1.8rem;font-weight:800;color:{{ dreb_color }};line-height:1;">{{ dreb_pct }}</span>
+            <span style="font-size:0.62rem;font-weight:600;color:rgba(255,255,255,0.45);letter-spacing:0.06em;">%</span>
+          </div>
+        </div>
+        <span style="font-size:0.72rem;font-weight:600;color:{{ dreb_color }};">
+          {% if dreb_pct >= 60 %}High ML Risk{% elif dreb_pct >= 30 %}Moderate ML Risk{% else %}Low ML Risk{% endif %}
+        </span>
+      </div>
+      {% endif %}
+
+      <!-- RIGHT: Dangerous Permissions -->
+      <div style="flex:1;min-width:200px;display:flex;flex-direction:column;gap:0.35rem;">
+        <div style="font-size:0.72rem;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:rgba(255,255,255,0.45);margin-bottom:4px;">⚠ Dangerous Permissions</div>
+        {% set ns = namespace(shown=0) %}
+
+        {# --- Source 1: permissions_section.rows (always processed & reliable) --- #}
+        {% if job.report_ui.permissions_section is defined and job.report_ui.permissions_section.rows %}
+          {% for row in job.report_ui.permissions_section.rows %}
+            {% if row.state == 'dangerous' and ns.shown < 12 %}
+            <div style="display:flex;align-items:center;gap:8px;background:rgba(255,77,77,0.06);padding:5px 10px;border-radius:6px;border-left:3px solid #ff4d4d;">
+              <span style="font-size:0.78rem;font-weight:600;color:rgba(255,255,255,0.85);">{{ row.name | replace('android.permission.','') }}</span>
+              <span style="font-size:0.65rem;background:rgba(255,77,77,0.2);color:#ff4d4d;padding:1px 7px;border-radius:10px;font-weight:700;margin-left:auto;">DANGEROUS</span>
+            </div>
+            {% set ns.shown = ns.shown + 1 %}
+            {% endif %}
+          {% endfor %}
+        {% endif %}
+
+        {# --- Source 2: raw permissions list fallback --- #}
+        {% if ns.shown == 0 %}
+          {% for perm_dict in job.report_ui.permissions %}
+            {% if perm_dict is mapping %}
+              {% for pname, plevel in perm_dict.items() %}
+                {% if 'dangerous' in (plevel | string | lower) and ns.shown < 12 %}
+                <div style="display:flex;align-items:center;gap:8px;background:rgba(255,77,77,0.06);padding:5px 10px;border-radius:6px;border-left:3px solid #ff4d4d;">
+                  <span style="font-size:0.78rem;font-weight:600;color:rgba(255,255,255,0.85);">{{ pname | replace('android.permission.','') }}</span>
+                  <span style="font-size:0.65rem;background:rgba(255,77,77,0.2);color:#ff4d4d;padding:1px 7px;border-radius:10px;font-weight:700;margin-left:auto;">DANGEROUS</span>
+                </div>
+                {% set ns.shown = ns.shown + 1 %}
+                {% endif %}
+              {% endfor %}
+            {% endif %}
+          {% endfor %}
+        {% endif %}
+
+        {% if ns.shown == 0 %}
+        <div style="font-size:0.82rem;color:rgba(255,255,255,0.4);padding:0.5rem 0;">No dangerous permissions declared</div>
+        {% endif %}
+
+        <!-- Triggered combos below -->
+        {% if _hs is mapping %}
+          {% for combo in _hs.triggered_combinations %}
+          <div style="background:rgba(255,77,77,0.07);padding:7px 12px;border-radius:8px;border-left:3px solid #ff4d4d;margin-top:4px;">
+            <div style="font-size:0.88rem;font-weight:700;color:#ff4d4d;">⚠ {{ combo.name }}</div>
+            {% if combo.desc %}<div style="font-size:0.75rem;opacity:0.7;margin-top:2px;">{{ combo.desc }}</div>{% endif %}
+          </div>
+          {% endfor %}
+        {% endif %}
+      </div>
+
+
+    </div>
+  </article>
+
+  {% endif %}
+
+
+  <section class="report-main stack">
+      {% if job.report_ui.metadata %}
+      <article class="glass report-section">
+        <h2>Metadata</h2>
+        <dl class="rail-list">
+          {% for item in job.report_ui.metadata %}
+          <div>
+            <dt>{{ item.label }}</dt>
+            <dd>{{ item.value }}</dd>
+          </div>
+          {% endfor %}
+        </dl>
+      </article>
+      {% endif %}
+
+      {% set vt = job.report_ui.vt_section %}
+      {% if vt and (vt.available or vt.error) %}
+      <article class="glass report-section">
+        <h2>VirusTotal File Scan</h2>
+        {% if vt.error %}
+        <p class="meta">{{ vt.error }}</p>
+        {% else %}
+          {% if vt.summary %}
+          <div class="summary-grid">
+            {% for item in vt.summary %}
+            <article class="metric">
+              <span>{{ item.label }}</span>
+              <strong>{{ item.value }}</strong>
+            </article>
+            {% endfor %}
+          </div>
+          {% endif %}
+
+          {% if vt.threat_categories or vt.threat_names %}
+          <div class="signal-grid">
+            {% if vt.threat_categories %}
+            <section class="signal-card">
+              <header>
+                <h3>Threat Categories</h3>
+                <span>{{ vt.threat_categories|length }}</span>
+              </header>
+              <ul>
+                {% for item in vt.threat_categories %}
+                <li>{{ item.value }} ({{ item.count }})</li>
+                {% endfor %}
+              </ul>
+            </section>
+            {% endif %}
+
+            {% if vt.threat_names %}
+            <section class="signal-card">
+              <header>
+                <h3>Threat Names</h3>
+                <span>{{ vt.threat_names|length }}</span>
+              </header>
+              <ul>
+                {% for item in vt.threat_names %}
+                <li>{{ item.value }} ({{ item.count }})</li>
+                {% endfor %}
+              </ul>
+            </section>
+            {% endif %}
+          </div>
+          {% endif %}
+
+          {% if vt.detections %}
+          <div class="table-wrap">
+            <table class="data-table compact">
+              <thead>
+                <tr>
+                  <th>Engine</th>
+                  <th>Result</th>
+                  <th>Category</th>
+                  <th>Method</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for row in vt.detections %}
+                <tr>
+                  <td>{{ row.engine }}</td>
+                  <td>{{ row.result }}</td>
+                  <td>{{ row.category }}</td>
+                  <td>{{ row.method }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% endif %}
+        {% endif %}
+      </article>
+      {% endif %}
+
+      {% if job.report_ui.categories %}
+      <article class="glass report-section">
+        <h2>Category Heatmap</h2>
+        <div class="heatmap">
+          {% for row in job.report_ui.categories %}
+          <div class="heat-row" style="--score: {{ row.count }};">
+            <span class="name">{{ row.name }}</span>
+            <span class="value">{{ row.count }}</span>
+          </div>
+          {% endfor %}
+        </div>
+      </article>
+      {% endif %}
+
+      {% set perm = job.report_ui.permissions_section %}
+      {% if perm and perm.available %}
+      <article class="glass report-section">
+        <h2>Android Permissions</h2>
+        <div class="summary-grid">
+          <article class="metric">
+            <span>Dangerous</span>
+            <strong>{{ perm.counts.dangerous }}</strong>
+          </article>
+          <article class="metric">
+            <span>Special</span>
+            <strong>{{ perm.counts.special }}</strong>
+          </article>
+          <article class="metric">
+            <span>Info</span>
+            <strong>{{ perm.counts.info }}</strong>
+          </article>
+        </div>
+        {% if perm.rows %}
+        <div class="table-wrap">
+          <table class="data-table compact">
+            <thead>
+              <tr>
+                <th>Permission</th>
+                <th>State</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in perm.rows %}
+              <tr>
+                <td>{{ row.name }}</td>
+                <td><span class="perm-state {{ row.state }}">{{ row.state_label }}</span></td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% endif %}
+      </article>
+      {% endif %}
+
+      {% if job.report_ui.mitre_rows %}
+      <article class="glass report-section">
+        <h2>MITRE ATT&CK Mapping</h2>
+        <div class="rules-grid">
+          {% for tactic in job.report_ui.mitre_rows %}
+          <section class="rule-card">
+            <header>
+              <h3>{{ tactic.tactic }}</h3>
+              <span>{{ tactic.technique_count }} techniques | {{ tactic.score }} score</span>
+            </header>
+            <div class="table-wrap">
+              <table class="data-table compact">
+                <thead>
+                  <tr>
+                    <th>Technique</th>
+                    <th>Score</th>
+                    <th>Matched APIs</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for row in tactic.techniques %}
+                  <tr>
+                    <td>{{ row.technique }}</td>
+                    <td>{{ row.score }}</td>
+                    <td>{{ row.matched_apis|join(', ') if row.matched_apis else '-' }}</td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          </section>
+          {% endfor %}
+        </div>
+      </article>
+      {% endif %}
+
+      {% if job.report_ui.interesting_patterns %}
+      <article class="glass report-section">
+        <h2>Interesting String Patterns</h2>
+        <ul class="pattern-list">
+          {% for value in job.report_ui.interesting_patterns %}
+          <li>{{ value }}</li>
+          {% endfor %}
+        </ul>
+      </article>
+      {% endif %}
+
+      {% if job.report_ui.source_pattern_rows %}
+      <article class="glass report-section">
+        <h2>Source Pattern Findings</h2>
+        <div class="rules-grid">
+          {% for row in job.report_ui.source_pattern_rows %}
+          <section class="rule-card">
+            <header>
+              <h3>{{ row.file_name }}</h3>
+              <span>{{ row.pattern_count }} patterns</span>
+            </header>
+            {% if row.categories %}
+            <p class="meta">Categories: {{ row.categories|join(', ') }}</p>
+            {% endif %}
+            {% if row.patterns %}
+            <div class="table-wrap">
+              <table class="data-table compact">
+                <thead>
+                  <tr>
+                    <th>Pattern</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for pattern in row.patterns %}
+                  <tr>
+                    <td>{{ pattern }}</td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+            {% endif %}
+          </section>
+          {% endfor %}
+        </div>
+      </article>
+      {% endif %}
+
+      {% if job.report_ui.matched_rules_rows %}
+      <article class="glass report-section">
+        <h2>Matched YARA Rules</h2>
+        <div class="rules-grid">
+          {% for row in job.report_ui.matched_rules_rows %}
+          <section class="rule-card">
+            <header>
+              <h3>{{ row.name }}</h3>
+              <span>{{ row.count }} hits</span>
+            </header>
+            <div class="table-wrap">
+              <table class="data-table compact">
+                <thead>
+                  <tr>
+                    <th>Offset</th>
+                    <th>Pattern</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for sample in row.samples %}
+                  <tr>
+                    <td>{{ sample.offset if sample.offset else '-' }}</td>
+                    <td>{{ sample.pattern }}</td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          </section>
+          {% endfor %}
+        </div>
+      </article>
+      {% endif %}
+
+      {% if job.report_ui.sections or job.report_ui.extra_panels %}
+      <article class="glass report-section">
+        <h2>Core Findings</h2>
+        <div class="signal-grid">
+          {% for section in job.report_ui.sections %}
+          <section class="signal-card">
+            <header>
+              <h3>{{ section.title }}</h3>
+              <span>{{ section.count }}</span>
+            </header>
+            <ul>
+              {% for item in section["items"] %}
+              <li>{{ item }}</li>
+              {% endfor %}
+            </ul>
+          </section>
+          {% endfor %}
+
+          {% for section in job.report_ui.extra_panels %}
+          <section class="signal-card muted">
+            <header>
+              <h3>{{ section.title }}</h3>
+              <span>{{ section.count }}</span>
+            </header>
+            <ul>
+              {% for item in section["items"] %}
+              <li>{{ item }}</li>
+              {% endfor %}
+            </ul>
+          </section>
+          {% endfor %}
+        </div>
+      </article>
+      {% endif %}
+
+      {% if job.report_ui.windows_api_categories %}
+      <article class="glass report-section">
+        <h2>Windows API Categories</h2>
+        <div class="signal-grid">
+          {% for section in job.report_ui.windows_api_categories %}
+          <section class="signal-card">
+            <header>
+              <h3>{{ section.name }}</h3>
+              <span>{{ section.count }}</span>
+            </header>
+            <ul>
+              {% for api in section.apis %}
+              <li>{{ api }}</li>
+              {% endfor %}
+            </ul>
+          </section>
+          {% endfor %}
+        </div>
+      </article>
+      {% endif %}
+
+      {% if job.report_ui.script_analysis_section and job.report_ui.script_analysis_section.available %}
+      {% set sa = job.report_ui.script_analysis_section %}
+      <article class="glass report-section">
+        <h2>Script Analysis
+          {% if sa.language %}<span class="badge">{{ sa.language }}</span>{% endif %}
+          {% if sa.vbe_encoded %}<span class="badge badge-danger">VBE Encoded</span>{% endif %}
+        </h2>
+
+        {% if sa.categories %}
+        <div class="signal-grid">
+          {% for cat in sa.categories %}
+          <section class="signal-card">
+            <header>
+              <h3>{{ cat.name }}</h3>
+              <span>{{ cat.count }}</span>
+            </header>
+            <ul>
+              {% for hit in cat.hits %}
+              <li><code>{{ hit }}</code></li>
+              {% endfor %}
+            </ul>
+          </section>
+          {% endfor %}
+        </div>
+        {% endif %}
+
+        {% if sa.createobject_values %}
+        <h3 style="margin-top:1rem">CreateObject Values</h3>
+        <ul class="findings-list">
+          {% for v in sa.createobject_values %}<li><code>{{ v }}</code></li>{% endfor %}
+        </ul>
+        {% endif %}
+
+        {% if sa.shell_commands %}
+        <h3 style="margin-top:1rem">Shell Commands</h3>
+        <ul class="findings-list">
+          {% for cmd in sa.shell_commands %}<li><code>{{ cmd }}</code></li>{% endfor %}
+        </ul>
+        {% endif %}
+
+        {% if sa.decoded_payload_hints %}
+        <h3 style="margin-top:1rem">Decoded Payload Hints</h3>
+        <ul class="findings-list">
+          {% for hint in sa.decoded_payload_hints %}<li><code>{{ hint }}</code></li>{% endfor %}
+        </ul>
+        {% endif %}
+      </article>
+      {% endif %}
+  </section>
+  {% endif %}
+
+  {% if job.status == 'completed' and not job.report_loaded and not job.report_load_error %}
+  <article class="glass">
+    <h2>No Report Data</h2>
+    {% if job.report_expected %}
+    <p class="meta">A report was expected, but no readable JSON file was found.</p>
+    {% else %}
+    <p class="meta">This mode can complete without generating a JSON report.</p>
+    {% endif %}
+  </article>
+  {% endif %}
+</section>
+
+<script>
+  function bootResultNotify() {
+    const jobId = {{ job.id|tojson }};
+    const status = String({{ job.status|tojson }} || "").toLowerCase();
+    const sampleName = {{ job.sample_name|tojson }};
+    const statusKey = `qs-job-status:${jobId}`;
+    let previous = "";
+    try {
+      previous = String(window.localStorage.getItem(statusKey) || "").toLowerCase();
+    } catch (_err) {
+      previous = "";
+    }
+
+    if (
+      (previous === "queued" || previous === "running") &&
+      (status === "completed" || status === "failed") &&
+      window.QSNotify &&
+      typeof window.QSNotify.analysisFinished === "function"
+    ) {
+      window.QSNotify.analysisFinished({
+        jobId,
+        status,
+        sampleName,
+        jobUrl: `/jobs/${encodeURIComponent(jobId)}`,
+      });
+    }
+
+    try {
+      window.localStorage.setItem(statusKey, status);
+    } catch (_err) {
+      // Ignore storage restrictions.
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", bootResultNotify);
+  } else {
+    bootResultNotify();
+  }
+</script>
+
+{% if auto_refresh %}
+<script>
+  setTimeout(function () {
+    window.location.reload();
+  }, {{ refresh_seconds * 1000 }});
+</script>
+{% endif %}
+
+<!-- ═══════════════════ CYTOSCAPE.JS ATTACK JOURNEY GRAPH ENGINE ═══════════════════ -->
+<!-- No SRI hash — avoids browser blocking the script on integrity mismatch -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.28.1/cytoscape.min.js"></script>
+<script defer src="{{ url_for('static', filename='attack_graph.js') }}"></script>
+{% endblock %}
